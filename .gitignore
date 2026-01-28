@@ -1,0 +1,274 @@
+import React, { useState, useEffect } from 'react';
+import { Header } from './components/Header';
+import { AttendanceTracker } from './components/AttendanceTracker';
+import { ManagementForm } from './components/ManagementForm';
+import { TeamManagement } from './components/TeamManagement';
+import { MeetingHistory } from './components/MeetingHistory';
+import { MeetingData, Employee, AppTab, TeamNote, TeamProfile } from './types';
+import { generateSafetyTip } from './services/geminiService';
+
+const App: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<AppTab>('selector');
+  const [profiles, setProfiles] = useState<TeamProfile[]>(() => {
+    const saved = localStorage.getItem('kickoff_profiles_v2');
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [currentProfileId, setCurrentProfileId] = useState<string | null>(null);
+  const [history, setHistory] = useState<MeetingData[]>([]);
+
+  const [meetingData, setMeetingData] = useState<MeetingData>({
+    id: Math.random().toString(36).substr(2, 9),
+    teamProfileId: '',
+    date: new Date().toISOString(),
+    safetyAlert: '',
+    productionGoal: '',
+    qualityFocus: '',
+    announcements: '',
+    attendance: [],
+    teamNotes: [],
+    aiSafetyTip: '',
+  });
+
+  const [isGeneratingTip, setIsGeneratingTip] = useState(false);
+  const [isFinishing, setIsFinishing] = useState(false);
+  const [newNote, setNewNote] = useState({ author: '', text: '' });
+
+  const currentProfile = profiles.find(p => p.id === currentProfileId);
+
+  // Persistência de perfis
+  useEffect(() => {
+    localStorage.setItem('kickoff_profiles_v2', JSON.stringify(profiles));
+  }, [profiles]);
+
+  // Carrega histórico quando o perfil muda
+  useEffect(() => {
+    if (currentProfileId) {
+      const savedHistory = localStorage.getItem(`kickoff_history_${currentProfileId}`);
+      setHistory(savedHistory ? JSON.parse(savedHistory) : []);
+      
+      // Prepara nova reunião para o perfil selecionado
+      setMeetingData(prev => ({
+        ...prev,
+        teamProfileId: currentProfileId,
+        location: currentProfile?.location || '',
+        attendance: currentProfile?.employees.map(e => ({ ...e, isPresent: false })) || []
+      }));
+    }
+  }, [currentProfileId]);
+
+  const handleToggleAttendance = (id: string) => {
+    setMeetingData(prev => ({
+      ...prev,
+      attendance: prev.attendance.map(emp => 
+        emp.id === id ? { ...emp, isPresent: !emp.isPresent } : emp
+      )
+    }));
+  };
+
+  const handleFinishMeeting = async () => {
+    if (!currentProfileId) return;
+    if (confirm(`Deseja salvar o Kick Off de ${currentProfile?.name}?`)) {
+      setIsFinishing(true);
+      const finishedMeeting = { ...meetingData, date: new Date().toISOString() };
+      const updatedHistory = [...history, finishedMeeting];
+      
+      setHistory(updatedHistory);
+      localStorage.setItem(`kickoff_history_${currentProfileId}`, JSON.stringify(updatedHistory));
+      
+      alert("Relatório salvo! Iniciando nova sessão automática...");
+      
+      // Reset automático para o mesmo gestor
+      setMeetingData({
+        id: Math.random().toString(36).substr(2, 9),
+        teamProfileId: currentProfileId,
+        date: new Date().toISOString(),
+        safetyAlert: '',
+        productionGoal: '',
+        qualityFocus: '',
+        announcements: '',
+        location: currentProfile?.location || '',
+        attendance: currentProfile?.employees.map(e => ({ ...e, isPresent: false })) || [],
+        teamNotes: [],
+        aiSafetyTip: '',
+      });
+      
+      setIsFinishing(false);
+      setActiveTab('history');
+    }
+  };
+
+  if (activeTab === 'selector' || !currentProfileId) {
+    return (
+      <div className="min-h-screen bg-slate-100 pb-20">
+        <Header />
+        <main className="container mx-auto px-4 py-12">
+          <div className="max-w-4xl mx-auto text-center mb-10">
+            <h2 className="text-3xl font-black text-slate-900 uppercase tracking-tighter">Selecione sua Equipe</h2>
+            <p className="text-slate-500 font-medium">Bem-vindo ao sistema Kick Off Multi-Gestor</p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {profiles.map(p => (
+              <button
+                key={p.id}
+                onClick={() => {
+                  setCurrentProfileId(p.id);
+                  setActiveTab('meeting');
+                }}
+                className="bg-white p-6 rounded-2xl shadow-sm border-2 border-transparent hover:border-orange-500 transition-all text-left group"
+              >
+                <div className="text-[10px] font-black text-orange-600 uppercase mb-2">{p.location}</div>
+                <h3 className="text-xl font-bold text-slate-800 group-hover:text-orange-600 transition-colors">{p.name}</h3>
+                <p className="text-sm text-slate-500 mb-4">Gestor: {p.managerName}</p>
+                <div className="flex justify-between items-center pt-4 border-t border-slate-50">
+                  <span className="text-xs font-bold text-slate-400">{p.employees.length} MEMBROS</span>
+                  <div className="bg-slate-100 p-2 rounded-full text-slate-400 group-hover:bg-orange-100 group-hover:text-orange-600">
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                      <path fillRule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clipRule="evenodd" />
+                    </svg>
+                  </div>
+                </div>
+              </button>
+            ))}
+
+            <button
+              onClick={() => setActiveTab('team_admin')}
+              className="bg-slate-50 border-2 border-dashed border-slate-300 p-6 rounded-2xl flex flex-col items-center justify-center text-slate-400 hover:bg-white hover:text-slate-600 hover:border-slate-400 transition-all"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-10 w-10 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6-0H6" />
+              </svg>
+              <span className="font-bold uppercase text-xs">Adicionar Nova Equipe / Gestor</span>
+            </button>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-100 pb-20 font-sans">
+      <Header />
+      
+      <nav className="bg-white border-b border-slate-200 sticky top-16 z-40">
+        <div className="container mx-auto px-4 flex items-center justify-between">
+          <div className="flex space-x-1 sm:space-x-8">
+            {(['meeting', 'history', 'team_admin'] as const).map((tab) => (
+              <button
+                key={tab}
+                onClick={() => setActiveTab(tab)}
+                className={`py-4 px-3 text-[10px] sm:text-xs font-black uppercase tracking-widest transition-all border-b-4 ${
+                  activeTab === tab 
+                  ? 'border-orange-500 text-slate-900' 
+                  : 'border-transparent text-slate-400 hover:text-slate-600'
+                }`}
+              >
+                {tab === 'meeting' ? 'REUNIÃO' : tab === 'history' ? 'HISTÓRICO' : 'GERENCIAR EQUIPES'}
+              </button>
+            ))}
+          </div>
+          
+          <button 
+            onClick={() => { setCurrentProfileId(null); setActiveTab('selector'); }}
+            className="text-[10px] font-black text-red-500 uppercase hover:bg-red-50 px-3 py-1 rounded-lg transition-colors flex items-center"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+            </svg>
+            Sair ({currentProfile?.name})
+          </button>
+        </div>
+      </nav>
+      
+      <main className="container mx-auto px-4 py-6">
+        {activeTab === 'meeting' && (
+          <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+            <div className="lg:col-span-3 space-y-6">
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap gap-4 items-center justify-between">
+                <div className="flex flex-col">
+                  <span className="text-[10px] font-black text-orange-600 uppercase leading-none mb-1">EQUIPE ATIVA</span>
+                  <div className="text-lg font-black text-slate-800">{currentProfile?.name}</div>
+                </div>
+                <button
+                  onClick={handleFinishMeeting}
+                  disabled={isFinishing}
+                  className="bg-slate-900 hover:bg-black text-white font-black text-xs px-8 py-3 rounded-lg shadow-lg flex items-center transition-transform active:scale-95"
+                >
+                  {isFinishing ? 'SALVANDO...' : 'FINALIZAR REUNIÃO'}
+                </button>
+              </div>
+
+              <ManagementForm 
+                data={meetingData} 
+                onChange={(f, v) => setMeetingData({...meetingData, [f]: v})}
+                onGenerateSafetyTip={async () => {
+                   setIsGeneratingTip(true);
+                   const tip = await generateSafetyTip(meetingData.qualityFocus || "Segurança");
+                   setMeetingData(prev => ({ ...prev, aiSafetyTip: tip }));
+                   setIsGeneratingTip(false);
+                }}
+                isGeneratingTip={isGeneratingTip}
+              />
+
+              {/* Team Notes */}
+              <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+                <h2 className="font-bold text-slate-800 mb-4 flex items-center uppercase text-sm tracking-widest">Anotações da Equipe</h2>
+                <div className="space-y-3 mb-4">
+                  {meetingData.teamNotes.map((note, idx) => (
+                    <div key={idx} className="bg-slate-50 p-2 rounded text-sm">
+                      <span className="font-black text-indigo-600">{note.author}:</span> {note.text}
+                    </div>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    placeholder="Quem?"
+                    value={newNote.author}
+                    onChange={(e) => setNewNote({...newNote, author: e.target.value})}
+                    className="w-1/4 p-2 border border-slate-200 rounded-lg text-xs font-bold"
+                  />
+                  <input
+                    placeholder="Adicionar nota..."
+                    value={newNote.text}
+                    onChange={(e) => setNewNote({...newNote, text: e.target.value})}
+                    className="flex-1 p-2 border border-slate-200 rounded-lg text-xs"
+                  />
+                  <button 
+                    onClick={() => {
+                      if(newNote.author && newNote.text) {
+                        setMeetingData({...meetingData, teamNotes: [...meetingData.teamNotes, {...newNote, timestamp: new Date().toISOString()}]});
+                        setNewNote({author: '', text: ''});
+                      }
+                    }}
+                    className="bg-indigo-600 text-white px-4 py-2 rounded-lg text-xs font-bold"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-1">
+              <AttendanceTracker 
+                employees={meetingData.attendance} 
+                onToggle={handleToggleAttendance} 
+              />
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'history' && <MeetingHistory history={history} />}
+        
+        {activeTab === 'team_admin' && (
+          <TeamManagement 
+            profiles={profiles} 
+            onUpdateProfiles={setProfiles}
+            onSelectProfile={(id) => { setCurrentProfileId(id); setActiveTab('meeting'); }}
+          />
+        )}
+      </main>
+    </div>
+  );
+};
+
+export default App;
